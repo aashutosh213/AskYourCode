@@ -2,9 +2,11 @@
 
 ## Current Phase
 
-Phase 5 frontend integration and backend reliability/polish. The frontend
-repository/index/search/ask/source-viewer workflow is now implemented against
-the current backend APIs; backend persistence/reliability work remains.
+Phase 12 incremental indexing + polish. Phases 0–11 are complete; the full
+local stack (PostgreSQL, Qdrant, Ollama, frontend build) was verified end to end
+on 2026-11-28. Incremental indexing (file hashes, index versions, per-file
+Qdrant reconciliation, collection recovery) is implemented; remaining polish is
+in `.ai/TODO.md` (Next).
 
 ## Overall Progress
 
@@ -13,14 +15,14 @@ the current backend APIs; backend persistence/reliability work remains.
 - Phase 2: COMPLETED
 - Phase 3: COMPLETED
 - Phase 4: COMPLETED
-- Phase 5: PARTIALLY COMPLETED (frontend workflow implemented; backend polish pending)
+- Phase 5: COMPLETED (live-verified 2026-11-28)
 - Phase 6: COMPLETED
 - Phase 7: COMPLETED
 - Phase 8: COMPLETED
 - Phase 9: COMPLETED
 - Phase 10: COMPLETED
 - Phase 11: COMPLETED
-- Phase 12: NOT STARTED
+- Phase 12: IN PROGRESS (incremental indexing implemented; polish pending)
 
 ## What Works
 
@@ -46,8 +48,9 @@ the current backend APIs; backend persistence/reliability work remains.
 - Offline retrieval metrics for Recall@K, Precision@K, MRR, and average
   per-query latency.
 - Backend unit/integration coverage that does not require unavailable external
-  local services. Last full `mvn test` run: 44 tests, 0 failures, 0 errors; the
-  two live-Qdrant classes skip when Qdrant is not listening on `localhost:6333`.
+  local services. Last full `mvn test` run (2026-11-28, live services up): 66
+  tests, 0 failures, 0 skipped. The three live-Qdrant classes skip when Qdrant
+  (and, for recovery, Ollama with `nomic-embed-text`) is not reachable.
 
 ## Partially Implemented
 
@@ -71,11 +74,9 @@ the current backend APIs; backend persistence/reliability work remains.
 - No known core backend compilation or unit-test defect. The previous
   indexing/search test failures came from tests asserting on queued work before
   the background job finished; they now wait for job completion.
-- Full live Qdrant verification cannot run in the restricted sandbox because
-  socket creation is denied.
-- Frontend dependency installation remains blocked by the local npm registry
-  policy (403 from registry.npmjs.org); the existing dependency tree builds
-  successfully.
+- `/api/ask` does not report insufficient evidence for off-topic questions:
+  vector search always returns nearest neighbours and there is no relevance
+  floor, so unrelated chunks are passed to the model as evidence.
 
 ## Current Task
 
@@ -83,13 +84,21 @@ None in progress. See `.ai/TODO.md` (Next) for the remaining backlog.
 
 ## Last Completed Task
 
+- Local stack verification (2026-11-28): ran PostgreSQL 16, Qdrant 1.10.1, and
+  Ollama with Podman; Flyway V1–V7, full and incremental indexing, all search
+  modes, `/api/ask`, and `npm ci` + `next build` verified. Fixed incomplete
+  Qdrant recovery when the collection is missing and files changed
+  (`RepositoryIndexingService`, `LiveQdrantRecoveryIntegrationTest`).
+  `mvn test`: 66 passing, none skipped. Record:
+  `.ai/evaluation/local-stack-verification-2026-11-28.md`.
+
+## Previous Completed Task
+
 - Request and path validation (2026-11-28): shared `validation` package
   (`RequestValidation`, `RepositoryPaths`, `IndexedRepositoryLookup`,
   `ApiExceptionHandler`); consistent 400/404 JSON errors across endpoints;
   symlink handling unified between indexing and the source viewer; 21 endpoint
   tests in `RequestValidationEndpointTest`. `mvn test`: 63 passing.
-
-## Previous Completed Task
 
 - Retrieval quality changes (planned and implemented on 2026-10-10):
   - Java class, interface, enum, and record header chunks; `parent_symbol`
@@ -173,7 +182,8 @@ None in progress. See `.ai/TODO.md` (Next) for the remaining backlog.
 
 ## Next Recommended Task
 
-Start Ollama, Qdrant, and PostgreSQL. Run the labelled benchmark at commit
+With the services running (see the verification record for Podman commands),
+run the labelled benchmark at commit
 `8689c4a` (baseline) and at the current commit, both after re-indexing, and
 record Recall@K, Precision@K, MRR, and latency in `.ai/evaluation`.
 
@@ -239,12 +249,14 @@ record Recall@K, Precision@K, MRR, and latency in `.ai/evaluation`.
   whitespace tokens, so query casing and camelCase boundaries could miss
   relevant chunks. Search normalization now lowercases and splits identifier
   boundaries for BM25 and deterministic reranking.
-- The configured local chat model must be pulled before live `/api/ask`
-  generation can be verified.
-- Qdrant live integration requires a reachable local Qdrant service.
-- PostgreSQL Flyway startup has not been live-verified because Docker is not
-  reachable in the current sandbox.
-- Frontend npm installation is blocked by the current registry policy.
+- A Qdrant collection that exists but is missing points is not repaired by a
+  normal re-index; use `force=true`.
+- With rootless Podman, `localhost:6333` over IPv6 resets; use `127.0.0.1` with
+  curl. Java resolves `localhost` to IPv4 and is unaffected.
+- Live Qdrant test classes leave their temporary collections in Qdrant.
+- `npm audit` reports 4 frontend vulnerabilities (1 critical), unaddressed.
+- The default chat model `qwen2.5-coder:0.5b` cites correctly but its
+  explanations can be inaccurate.
 - Git HEAD is recorded for provenance, while file content hashes remain the
   correctness check so dirty working-tree edits are indexed too.
 - Test helpers wait on background jobs; any new test that indexes or searches

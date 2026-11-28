@@ -95,4 +95,26 @@ final class IndexingTestSupport {
         }
         assumeTrue(reachable, "Qdrant is not running on localhost:6333");
     }
+
+    /**
+     * Skips the test unless local Ollama answers on localhost:11434 and has the
+     * {@code nomic-embed-text} embedding model pulled.
+     */
+    static void assumeOllamaEmbeddingModelAvailable() {
+        boolean available;
+        try {
+            var request = java.net.http.HttpRequest.newBuilder(
+                            java.net.URI.create("http://localhost:11434/api/tags"))
+                    .timeout(Duration.ofSeconds(2)).GET().build();
+            var response = java.net.http.HttpClient.newHttpClient()
+                    .send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+            available = response.statusCode() == 200 && response.body().contains("nomic-embed-text");
+        } catch (IOException e) {
+            available = false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            available = false;
+        }
+        assumeTrue(available, "Ollama with nomic-embed-text is not available on localhost:11434");
+    }
 }
