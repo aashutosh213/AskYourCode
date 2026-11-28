@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import com.askyourcode.app.ingestion.validation.RepositoryPaths;
+
 public class RepositoryScanner {
 
     private static final Set<String> IGNORED_DIRS = Set.of(
@@ -33,12 +35,17 @@ public class RepositoryScanner {
 
     public List<Path> findCandidateFiles(Path repositoryRoot) throws IOException {
         List<Path> results = new ArrayList<>();
+        // Directory symlinks are not descended into (Files.walk default). File
+        // symlinks are kept only when their target stays inside the repository,
+        // matching the source viewer's real-path containment check.
+        Path realRoot = repositoryRoot.toRealPath();
         try (var paths = Files.walk(repositoryRoot)) {
             for (Path path : paths.toList()) {
                 if (shouldSkip(path, repositoryRoot)) {
                     continue;
                 }
-                if (Files.isRegularFile(path) && isRelevantFile(path)) {
+                if (Files.isRegularFile(path) && isRelevantFile(path)
+                        && RepositoryPaths.isContained(realRoot, path)) {
                     results.add(path);
                 }
             }

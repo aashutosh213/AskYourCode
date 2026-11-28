@@ -6,7 +6,9 @@ import com.askyourcode.app.ingestion.model.FileEntity;
 import com.askyourcode.app.ingestion.model.RepositoryEntity;
 import com.askyourcode.app.ingestion.repo.CodeChunkRepository;
 import com.askyourcode.app.ingestion.repo.FileEntityRepository;
-import com.askyourcode.app.ingestion.repo.RepositoryEntityRepository;
+import com.askyourcode.app.ingestion.validation.IndexedRepositoryLookup;
+import com.askyourcode.app.ingestion.validation.InvalidRequestException;
+import com.askyourcode.app.ingestion.validation.RequestValidation;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -17,12 +19,13 @@ import java.util.List;
 @RestController
 public class CodeChunkController {
 
-    private final RepositoryEntityRepository repositoryRepo;
     private final FileEntityRepository fileRepo;
     private final CodeChunkRepository chunkRepo;
+    private final IndexedRepositoryLookup repositoryLookup;
 
-    public CodeChunkController(RepositoryEntityRepository repositoryRepo, FileEntityRepository fileRepo, CodeChunkRepository chunkRepo) {
-        this.repositoryRepo = repositoryRepo;
+    public CodeChunkController(FileEntityRepository fileRepo, CodeChunkRepository chunkRepo,
+                               IndexedRepositoryLookup repositoryLookup) {
+        this.repositoryLookup = repositoryLookup;
         this.fileRepo = fileRepo;
         this.chunkRepo = chunkRepo;
     }
@@ -34,15 +37,25 @@ public class CodeChunkController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        var repoOpt = repositoryRepo.findByPath(repositoryPath);
-        if (repoOpt.isEmpty()) return List.of();
-        RepositoryEntity repo = repoOpt.get();
+        if (page < 0) {
+            throw InvalidRequestException.badRequest("page", "page must be 0 or greater.");
+        }
+        if (size < 1 || size > RequestValidation.MAX_PAGE_SIZE) {
+            throw InvalidRequestException.badRequest("size", "size must be between 1 and " + RequestValidation.MAX_PAGE_SIZE + ".");
+        }
+        if (fileRelativePath != null && fileRelativePath.isBlank()) {
+            fileRelativePath = null; // a blank filter means "all files", as before
+        }
+        if (fileRelativePath != null) {
+            fileRelativePath = RequestValidation.requireRelativeFilePath("fileRelativePath", fileRelativePath);
+        }
+        RepositoryEntity repo = repositoryLookup.require(repositoryPath);
 
-        if (fileRelativePath != null && !fileRelativePath.isBlank()) {
+        if (fileRelativePath != null) {
             var fileOpt = fileRepo.findByRepositoryAndRelativePath(repo, fileRelativePath);
             if (fileOpt.isEmpty()) return List.of();
             var file = fileOpt.get();
-            var pageReq = org.springframework.data.domain.PageRequest.of(Math.max(0, page), Math.max(1, size));
+            var pageReq = org.springframework.data.domain.PageRequest.of(page, size);
             var chunkPage = chunkRepo.findByFile(file, pageReq);
             List<CodeChunkDto> out = new ArrayList<>();
             for (CodeChunkEntity c : chunkPage.getContent()) {
@@ -61,9 +74,9 @@ public class CodeChunkController {
             }
         }
 
-        int from = Math.max(0, page * size);
+        long from = (long) page * size;
         if (from >= all.size()) return List.of();
-        int to = Math.min(all.size(), from + size);
-        return all.subList(from, to);
+        int to = (int) Math.min(all.size(), from + size);
+        return all.subList((int) from, to);
     }
 }

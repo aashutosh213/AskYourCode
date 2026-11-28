@@ -1,6 +1,8 @@
 package com.askyourcode.app.ingestion.embedding;
 
 import org.springframework.http.ResponseEntity;
+import com.askyourcode.app.ingestion.validation.IndexedRepositoryLookup;
+import com.askyourcode.app.ingestion.validation.ValidatedSearch;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -9,28 +11,16 @@ public class VectorSearchController {
 
     private final VectorSearchService vectorSearchService;
 
-    public VectorSearchController(VectorSearchService vectorSearchService) {
+    private final IndexedRepositoryLookup repositoryLookup;
+
+    public VectorSearchController(VectorSearchService vectorSearchService, IndexedRepositoryLookup repositoryLookup) {
         this.vectorSearchService = vectorSearchService;
+        this.repositoryLookup = repositoryLookup;
     }
 
     @PostMapping("/vector")
     public ResponseEntity<VectorSearchResult> searchVector(@RequestBody VectorSearchRequest request) {
-        if (request.getQuery() == null || request.getQuery().isBlank()) {
-            return ResponseEntity.badRequest().build();
-        }
-
-        if (request.getRepositoryPath() == null || request.getRepositoryPath().isBlank()) {
-            return ResponseEntity.badRequest().build();
-        }
-
-        int limit = request.getLimit() > 0 ? Math.min(request.getLimit(), 100) : 10;
-
-        VectorSearchResult result = vectorSearchService.search(
-            request.getQuery(),
-            request.getRepositoryPath(),
-            limit
-        );
-
-        return ResponseEntity.ok(result);
+        ValidatedSearch search = ValidatedSearch.of(request, repositoryLookup);
+        return ResponseEntity.ok(vectorSearchService.search(search.query(), search.repositoryPath(), search.limit()));
     }
 }

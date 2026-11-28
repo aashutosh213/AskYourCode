@@ -1,4 +1,5 @@
 package com.askyourcode.app.ingestion.ask;
 
-public record AskRequest(String query, String repositoryPath, int limit) {
+/** {@code limit} is optional; when absent the default ask limit is used. */
+public record AskRequest(String query, String repositoryPath, Integer limit) {
 }
