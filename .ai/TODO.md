@@ -13,10 +13,10 @@
 - [x] Add focused automated coverage for empty/oversized context, duplicate
       selection, the no-Ollama insufficient-evidence path, and valid versus
       invalid generated citation references.
-- [ ] Validate repository and source access requests consistently. Reject
+- [x] Validate repository and source access requests consistently. Reject
       malformed paths and invalid limits, enforce canonical-path and symlink
       containment for local repository/file reads, and cover the behavior with
-      endpoint tests.
+      endpoint tests. (`RequestValidationEndpointTest`, 21 tests; suite: 63.)
 
 ## Next
 

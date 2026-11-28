@@ -219,8 +219,6 @@ The live Qdrant integration test requires a reachable local Qdrant service. A re
 
 ## Roadmap
 
-- Strengthen request validation and canonical-path/symlink safety for local
-  repository and source-file access.
 - Measure citation correctness in the labelled retrieval benchmark and verify
   PostgreSQL, Qdrant, and Ollama together.
 - Compare an optional local cross-encoder with the deterministic reranker, and

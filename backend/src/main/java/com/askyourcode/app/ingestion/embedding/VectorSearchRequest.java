@@ -3,12 +3,12 @@ package com.askyourcode.app.ingestion.embedding;
 public class VectorSearchRequest {
     private String query;
     private String repositoryPath;
-    private int limit = 10;
+    private Integer limit;
 
     public VectorSearchRequest() {
     }
 
-    public VectorSearchRequest(String query, String repositoryPath, int limit) {
+    public VectorSearchRequest(String query, String repositoryPath, Integer limit) {
         this.query = query;
         this.repositoryPath = repositoryPath;
         this.limit = limit;
@@ -30,11 +30,11 @@ public class VectorSearchRequest {
         this.repositoryPath = repositoryPath;
     }
 
-    public int getLimit() {
+    public Integer getLimit() {
         return limit;
     }
 
-    public void setLimit(int limit) {
+    public void setLimit(Integer limit) {
         this.limit = limit;
     }
 }

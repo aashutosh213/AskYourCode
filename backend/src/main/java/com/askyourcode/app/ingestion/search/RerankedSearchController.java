@@ -1,6 +1,8 @@
 package com.askyourcode.app.ingestion.search;
 
 import com.askyourcode.app.ingestion.embedding.VectorSearchRequest;
+import com.askyourcode.app.ingestion.validation.IndexedRepositoryLookup;
+import com.askyourcode.app.ingestion.validation.ValidatedSearch;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,18 +17,17 @@ import org.springframework.web.bind.annotation.PathVariable;
 public class RerankedSearchController {
     private final SearchJobService searchJobService;
 
-    public RerankedSearchController(SearchJobService searchJobService) {
+    private final IndexedRepositoryLookup repositoryLookup;
+
+    public RerankedSearchController(SearchJobService searchJobService, IndexedRepositoryLookup repositoryLookup) {
         this.searchJobService = searchJobService;
+        this.repositoryLookup = repositoryLookup;
     }
 
     @PostMapping("/reranked")
     public ResponseEntity<SearchJob> searchReranked(@RequestBody VectorSearchRequest request) {
-        if (request.getQuery() == null || request.getQuery().isBlank()
-                || request.getRepositoryPath() == null || request.getRepositoryPath().isBlank()) {
-            return ResponseEntity.badRequest().build();
-        }
-        int limit = request.getLimit() > 0 ? Math.min(request.getLimit(), 100) : 10;
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(searchJobService.submit(request, limit));
+        ValidatedSearch search = ValidatedSearch.of(request, repositoryLookup);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(searchJobService.submit(search.toRequest(), search.limit()));
     }
 
     @GetMapping("/jobs/{jobId}")

@@ -79,11 +79,17 @@ the current backend APIs; backend persistence/reliability work remains.
 
 ## Current Task
 
-Validate repository and source access requests consistently (malformed paths,
-invalid limits, canonical-path and symlink containment) and cover it with
-endpoint tests. See `.ai/TODO.md` for acceptance details.
+None in progress. See `.ai/TODO.md` (Next) for the remaining backlog.
 
 ## Last Completed Task
+
+- Request and path validation (2026-11-28): shared `validation` package
+  (`RequestValidation`, `RepositoryPaths`, `IndexedRepositoryLookup`,
+  `ApiExceptionHandler`); consistent 400/404 JSON errors across endpoints;
+  symlink handling unified between indexing and the source viewer; 21 endpoint
+  tests in `RequestValidationEndpointTest`. `mvn test`: 63 passing.
+
+## Previous Completed Task
 
 - Retrieval quality changes (planned and implemented on 2026-10-10):
   - Java class, interface, enum, and record header chunks; `parent_symbol`
@@ -169,8 +175,7 @@ endpoint tests. See `.ai/TODO.md` for acceptance details.
 
 Start Ollama, Qdrant, and PostgreSQL. Run the labelled benchmark at commit
 `8689c4a` (baseline) and at the current commit, both after re-indexing, and
-record Recall@K, Precision@K, MRR, and latency in `.ai/evaluation`. Then finish
-the repository/source access validation task.
+record Recall@K, Precision@K, MRR, and latency in `.ai/evaluation`.
 
 ## Current Architecture
 
