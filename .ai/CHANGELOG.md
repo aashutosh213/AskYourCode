@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-28
+
+### Added
+
+- Frontend indexing progress panel: polls `GET /api/repositories/index/{jobId}`
+  and shows a stage stepper (queued, scan, parse, chunk, embed, store, done),
+  discovered-file count, elapsed time, the backend message, and the stage a
+  failed job stopped in. Transient polling errors retry with backoff and are
+  shown separately from job failures. Search and ask stay usable while
+  indexing runs.
+
 ## 2026-10-10
 
 ### Added

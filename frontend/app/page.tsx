@@ -1,10 +1,13 @@
 'use client';
 
-import { FormEvent, useRef, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { IndexJob, IndexProgress, IndexProgressState, isActive, RepositoryFile } from './IndexProgress';
 
 type SearchMode = 'reranked' | 'hybrid' | 'vector' | 'keyword';
-type RepositoryFile = { relativePath: string; fileName: string; language: string; sizeBytes: number };
-type IndexResponse = { repositoryPath: string; status: string; message: string; jobId: string; files: RepositoryFile[]; completedAt?: string };
+type IndexResponse = { repositoryPath: string; status: IndexJob['status']; message: string; jobId: string; files: RepositoryFile[] };
+
+const INDEX_POLL_MS = 750;
+const MAX_POLL_FAILURES = 4;
 type SearchHit = {
   chunkId: number; filePath: string; fileName: string; symbolName: string; symbolType: string;
   content: string; startLine: number; endLine: number; score?: number; retrievalScore?: number;
@@ -56,34 +59,64 @@ export default function HomePage() {
   const [forceReindex, setForceReindex] = useState(false);
   const [searching, setSearching] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [indexResult, setIndexResult] = useState<IndexResponse | null>(null);
+  const [indexProgress, setIndexProgress] = useState<IndexProgressState | null>(null);
   const [searchResult, setSearchResult] = useState<SearchResponse | null>(null);
   const [askResult, setAskResult] = useState<AskResponse | null>(null);
   const [sourceResult, setSourceResult] = useState<SourceResponse | null>(null);
   const [sourceLoading, setSourceLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const searchInFlight = useRef(false);
+  // Incremented for every new indexing run (and on unmount) so a stale poll loop stops itself.
+  const indexRun = useRef(0);
+
+  useEffect(() => () => { indexRun.current += 1; }, []);
 
   async function indexRepository(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!repositoryPath.trim()) return;
-    setIndexing(true); setError(null); setIndexResult(null);
+    const run = ++indexRun.current;
+    const current = () => indexRun.current === run;
+    setIndexing(true); setError(null); setIndexProgress(null);
     try {
-      const result = await requestJson<IndexResponse>('/api/repositories/index', {
+      const queued = await requestJson<IndexResponse>('/api/repositories/index', {
         method: 'POST', body: JSON.stringify({ repositoryPath: repositoryPath.trim(), force: forceReindex }),
       });
-      setRepositoryPath(result.repositoryPath); setIndexResult(result);
+      if (!current()) return;
+      setRepositoryPath(queued.repositoryPath);
+      let progress: IndexProgressState = {
+        job: {
+          jobId: queued.jobId, repositoryPath: queued.repositoryPath, status: queued.status, stage: queued.status,
+          filesDiscovered: queued.files?.length ?? 0, files: queued.files, startedAt: new Date().toISOString(),
+          completedAt: null, message: queued.message,
+        },
+        lastActiveStage: null, pollError: null, pollFailures: 0,
+      };
+      setIndexProgress(progress);
 
-      let status = result;
-      while (status.status === 'QUEUED' || status.status === 'RUNNING') {
-        await delay(750);
-        status = await requestJson<IndexResponse>(`/api/repositories/index/${result.jobId}`, { method: 'GET' });
-        setIndexResult(status);
+      while (isActive(progress.job.status)) {
+        // Back off while the status endpoint is failing; recover silently once it answers again.
+        await delay(INDEX_POLL_MS * 2 ** progress.pollFailures);
+        if (!current()) return;
+        try {
+          const job = await requestJson<IndexJob>(`/api/repositories/index/${queued.jobId}`, { method: 'GET' });
+          const lastActiveStage = job.stage && job.stage !== 'FAILED' && job.stage !== 'COMPLETED' ? job.stage : progress.lastActiveStage;
+          progress = { job, lastActiveStage, pollError: null, pollFailures: 0 };
+        } catch (pollError) {
+          const failures = progress.pollFailures + 1;
+          const reason = pollError instanceof Error ? pollError.message : 'Unknown error';
+          if (failures >= MAX_POLL_FAILURES) {
+            progress = { ...progress, pollFailures: failures, pollError: `Lost contact with the indexing job (${reason}). It may still be running on the backend; index again to check.` };
+            if (current()) setIndexProgress(progress);
+            return;
+          }
+          progress = { ...progress, pollFailures: failures, pollError: `Could not refresh progress (${reason}). Retrying…` };
+        }
+        if (!current()) return;
+        setIndexProgress(progress);
       }
-      if (status.status === 'FAILED') throw new Error(status.message);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Indexing failed.');
-    } finally { setIndexing(false); }
+      if (current()) setError(requestError instanceof Error ? requestError.message : 'Indexing failed.');
+    } finally { if (current()) setIndexing(false); }
   }
 
   async function searchRepository(event: FormEvent<HTMLFormElement>) {
@@ -166,14 +199,11 @@ export default function HomePage() {
             <p className="section-copy">The backend reads and indexes the directory on the machine where it is running.</p>
             <form className="mt-5 space-y-3" onSubmit={indexRepository}>
               <label className="sr-only" htmlFor="repository-path">Repository path</label>
-              <input id="repository-path" className="field" value={repositoryPath} onChange={(event) => setRepositoryPath(event.target.value)} placeholder="/path/to/your/repository" />
+              <input id="repository-path" className="field" disabled={indexing} value={repositoryPath} onChange={(event) => setRepositoryPath(event.target.value)} placeholder="/path/to/your/repository" />
               <button className="button-primary w-full" disabled={indexing || !repositoryPath.trim()} type="submit">{indexing ? (forceReindex ? 'Re-indexing repository…' : 'Indexing repository…') : (forceReindex ? 'Force re-index repository' : 'Index repository')}</button>
               <label className="flex items-center gap-2 text-xs text-slate-400"><input type="checkbox" checked={forceReindex} onChange={(event) => setForceReindex(event.target.checked)} /> Force re-index changed files</label>
             </form>
-            {indexResult && <div className="mt-5 rounded-xl border border-sky-900/70 bg-sky-950/30 p-4 text-sm">
-              <div className="flex items-center justify-between gap-3"><span className="font-medium text-sky-200">{indexResult.status}</span><span className="text-slate-400">{indexResult.files?.length ?? 0} files found</span></div>
-              <p className="mt-2 leading-5 text-slate-300">{indexResult.message}</p><p className="mt-2 break-all text-xs text-slate-500">Job: {indexResult.jobId}</p>
-            </div>}
+            {indexProgress && <IndexProgress progress={indexProgress} />}
           </div>
 
           <div className="panel">

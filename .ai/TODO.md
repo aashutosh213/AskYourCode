@@ -32,7 +32,7 @@
       reranking interface only after recording the deterministic baseline.
       Compare ranking quality and latency on the labelled dataset; retain the
       deterministic reranker as the offline fallback.
-- [ ] Expose indexing job progress in the frontend by polling the existing job
+- [x] Expose indexing job progress in the frontend by polling the existing job
       status and showing stage, discovered-file count, completion, and failure
       details. Keep the UI usable while indexing runs.
 
