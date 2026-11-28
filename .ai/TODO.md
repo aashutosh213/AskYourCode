@@ -24,10 +24,18 @@
       run keyword, vector, hybrid, and reranked modes against reachable local
       services. Save a reproducible report with the dataset/model settings and
       Recall@K, Precision@K, MRR, latency, and citation results.
-- [ ] Verify the normal local stack end to end: PostgreSQL migrations and
+- [x] Verify the normal local stack end to end: PostgreSQL migrations and
       persistence, Qdrant incremental point reconciliation/recovery, and Ollama
       embedding plus answer generation. Record commands and outcomes, and
       distinguish environment failures from application failures.
+      (2026-11-28, `.ai/evaluation/local-stack-verification-2026-11-28.md`;
+      fixed incomplete Qdrant recovery.)
+- [ ] Add a relevance floor so `/api/ask` reports insufficient evidence for
+      off-topic questions: vector search always returns nearest neighbours, so
+      a nonsense query currently gets five unrelated chunks as "evidence".
+- [ ] Repair a Qdrant collection that exists but is missing points (compare
+      point count with stored embeddings on re-index) instead of requiring
+      `force=true`.
 - [ ] Add an optional local cross-encoder reranker behind the existing
       reranking interface only after recording the deterministic baseline.
       Compare ranking quality and latency on the labelled dataset; retain the
@@ -90,13 +98,12 @@
 
 ## Environment-Blocked Verification
 
-- [ ] Run live Qdrant integration when a local Qdrant service is reachable; the
-      live Qdrant test classes (`LiveQdrantIntegrationTest`,
-      `LiveRetrievalBenchmarkIntegrationTest`) currently skip without it.
-- [ ] Run PostgreSQL migration/integration checks when Docker/Podman is
-      reachable; PostgreSQL startup has not been live-verified here.
-- [ ] Reinstall frontend dependencies when npm registry access is available;
-      registry access currently returns 403, while the existing dependency
-      tree has built successfully.
-- [ ] Pull the configured local chat model and verify live `/api/ask` when
-      Ollama and the model are available.
+All four items were verified on 2026-11-28 with Podman-run services; see
+`.ai/evaluation/local-stack-verification-2026-11-28.md`.
+
+- [x] Live Qdrant integration (`LiveQdrantIntegrationTest`,
+      `LiveRetrievalBenchmarkIntegrationTest`, `LiveQdrantRecoveryIntegrationTest`).
+- [x] PostgreSQL Flyway migrations V1–V7 on an empty database.
+- [x] Frontend `npm ci` and `npm run build` (registry reachable again).
+      Follow-up: `npm audit` reports 4 vulnerabilities (1 critical).
+- [x] Live `/api/ask` with `qwen2.5-coder:0.5b`.

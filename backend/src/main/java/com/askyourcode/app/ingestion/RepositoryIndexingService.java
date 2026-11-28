@@ -167,12 +167,13 @@ public class RepositoryIndexingService {
                 // or model changes; their Qdrant points must be refreshed too.
                 java.util.Set<FileEntity> filesToPush = new java.util.LinkedHashSet<>(filesToParse);
                 filesToPush.addAll(refreshedFiles);
-                if (!filesToPush.isEmpty()) {
-                    qdrantClient.pushEmbeddingsForFiles(collection, filesToPush);
-                } else if (!qdrantClient.collectionExists(collection)) {
-                    // Recover a lost/removed vector collection without forcing
-                    // callers to modify source files just to rebuild it.
+                if (!qdrantClient.collectionExists(collection)) {
+                    // Recover a lost/removed vector collection from every stored
+                    // vector, including files changed in this run. Pushing only the
+                    // changed files here would leave the new collection incomplete.
                     qdrantClient.pushAllEmbeddings(collection, repoEntity.getPath());
+                } else if (!filesToPush.isEmpty()) {
+                    qdrantClient.pushEmbeddingsForFiles(collection, filesToPush);
                 }
             }
 

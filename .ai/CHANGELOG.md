@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-11-28 (local stack verification)
+
+### Fixed
+
+- A normal re-index that found the repository's Qdrant collection missing and
+  also had changed files recreated the collection with only the changed files'
+  vectors, and later re-indexes never repaired it. A missing collection is now
+  always rebuilt from every stored vector. Regression test:
+  `LiveQdrantRecoveryIntegrationTest`.
+
+### Verified
+
+- Full local stack (PostgreSQL 16 + Flyway V1–V7, Qdrant 1.10.1, Ollama with
+  `nomic-embed-text` and `qwen2.5-coder:0.5b`): indexing, incremental
+  re-indexing, collection recovery, all four search modes, `/api/ask`, and the
+  frontend production build. `mvn test`: 66 passing, none skipped. Details in
+  `.ai/evaluation/local-stack-verification-2026-11-28.md`.
+
 ## 2026-11-28
 
 ### Added
