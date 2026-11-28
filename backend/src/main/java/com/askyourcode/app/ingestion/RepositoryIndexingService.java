@@ -16,6 +16,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.Optional;
 import com.askyourcode.app.ingestion.embedding.QdrantCollectionNames;
+import com.askyourcode.app.ingestion.validation.InvalidRequestException;
+import com.askyourcode.app.ingestion.validation.RepositoryPaths;
+import com.askyourcode.app.ingestion.validation.RequestValidation;
 import com.askyourcode.app.ingestion.model.CodeChunkEntity;
 import com.askyourcode.app.ingestion.model.FileEntity;
 import com.askyourcode.app.ingestion.repo.CodeChunkRepository;
@@ -77,26 +80,32 @@ public class RepositoryIndexingService {
 
     @Transactional(noRollbackFor = Exception.class)
     public RepositoryIndexResponse queueRepositoryIndex(String repositoryPath, boolean force) {
-        Path root = Path.of(repositoryPath);
-
-        if (!Files.exists(root) || !Files.isDirectory(root)) {
-            throw new IllegalArgumentException("Repository path must point to an existing directory.");
-        }
+        Path requestedRoot = RequestValidation.requireRepositoryPath(repositoryPath);
+        // Scan the real directory so a symlinked repository root is indexed the
+        // same way the source viewer reads it; keep the requested spelling as
+        // the repository's identity.
+        Path realRoot = RepositoryPaths.realRoot(requestedRoot).orElseThrow(() ->
+                InvalidRequestException.badRequest("repositoryPath",
+                        "repositoryPath must point to an existing directory."));
 
         String jobId = UUID.randomUUID().toString();
         String message = "Repository queued for indexing.";
 
         // persist repository
-        var repoEntity = repositoryRepo.findByPath(root.toString())
-                .orElseGet(() -> repositoryRepo.save(new com.askyourcode.app.ingestion.model.RepositoryEntity(root.toString(), root.getFileName().toString())));
+        var repoEntity = repositoryRepo.findByPath(repositoryPath)
+                .or(() -> repositoryRepo.findByPath(requestedRoot.toString()))
+                .orElseGet(() -> repositoryRepo.save(new com.askyourcode.app.ingestion.model.RepositoryEntity(
+                        requestedRoot.toString(), repositoryName(requestedRoot, realRoot))));
+        String repositoryKey = repoEntity.getPath();
+        Path root = realRoot;
 
         // persist job
-        var jobEntity = new com.askyourcode.app.ingestion.model.IndexJobEntity(jobId, root.toString(), "QUEUED", 0, Instant.now(), message);
+        var jobEntity = new com.askyourcode.app.ingestion.model.IndexJobEntity(jobId, repositoryKey, "QUEUED", 0, Instant.now(), message);
         jobEntity.setStage("QUEUED");
         jobRepo.save(jobEntity);
 
         // keep in-memory job for immediate access
-        jobs.put(jobId, new RepositoryIndexJob(jobId, root.toString(), "QUEUED", "QUEUED", 0, List.of(), Instant.now(), null, message));
+        jobs.put(jobId, new RepositoryIndexJob(jobId, repositoryKey, "QUEUED", "QUEUED", 0, List.of(), Instant.now(), null, message));
 
         // Do not start before the repository and job are committed.
         Runnable startTask = () -> dispatchIndexJob(jobId, root, repoEntity, force);
@@ -111,7 +120,12 @@ public class RepositoryIndexingService {
             startTask.run();
         }
 
-        return new RepositoryIndexResponse(root.toString(), "QUEUED", message, jobId, List.of());
+        return new RepositoryIndexResponse(repositoryKey, "QUEUED", message, jobId, List.of());
+    }
+
+    private static String repositoryName(Path requestedRoot, Path realRoot) {
+        Path name = requestedRoot.getFileName() != null ? requestedRoot.getFileName() : realRoot.getFileName();
+        return name != null ? name.toString() : requestedRoot.toString();
     }
 
     private void processIndex(String jobId, Path root, com.askyourcode.app.ingestion.model.RepositoryEntity repoEntity,

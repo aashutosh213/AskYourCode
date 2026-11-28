@@ -1,6 +1,7 @@
 package com.askyourcode.app.ingestion.ask;
 
-import com.askyourcode.app.ingestion.repo.RepositoryEntityRepository;
+import com.askyourcode.app.ingestion.validation.IndexedRepositoryLookup;
+import com.askyourcode.app.ingestion.validation.RequestValidation;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -8,34 +9,27 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api")
 public class AskController {
     private final AskJobService askJobService;
-    private final RepositoryEntityRepository repositoryRepository;
+    private final IndexedRepositoryLookup repositoryLookup;
 
     public AskController(AskJobService askJobService,
-                         RepositoryEntityRepository repositoryRepository) {
+                         IndexedRepositoryLookup repositoryLookup) {
         this.askJobService = askJobService;
-        this.repositoryRepository = repositoryRepository;
+        this.repositoryLookup = repositoryLookup;
     }
 
     @PostMapping("/ask")
-    public ResponseEntity<?> ask(@RequestBody AskRequest request) {
-        if (request == null || request.query() == null || request.query().isBlank()
-                || request.repositoryPath() == null || request.repositoryPath().isBlank()) {
-            return ResponseEntity.badRequest().build();
-        }
-        if (repositoryRepository.findByPath(request.repositoryPath()).isEmpty()) {
-            return ResponseEntity.status(404).body(Map.of(
-                    "error", "Repository is not indexed",
-                    "repositoryPath", request.repositoryPath(),
-                    "details", "Index this exact path with POST /api/repositories/index first"));
-        }
-        int limit = request.limit() > 0 ? Math.min(request.limit(), 10) : 5;
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(askJobService.submit(request, limit));
+    public ResponseEntity<AskJob> ask(@RequestBody AskRequest request) {
+        String query = RequestValidation.requireQuery(request.query());
+        int limit = RequestValidation.resolveLimit(request.limit(),
+                RequestValidation.DEFAULT_ASK_LIMIT, RequestValidation.MAX_ASK_LIMIT);
+        var repository = repositoryLookup.require(request.repositoryPath());
+        AskRequest resolved = new AskRequest(query, repository.getPath(), limit);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(askJobService.submit(resolved, limit));
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/ask/jobs/{jobId}")

@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import com.askyourcode.app.ingestion.validation.RepositoryPaths;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
@@ -44,8 +45,9 @@ public class CodeParserService {
         List<String> failures = new java.util.ArrayList<>();
         for (FileEntity f : files) {
             if (!SUPPORTED_LANGUAGES.contains(f.getLanguage().toLowerCase())) continue;
-            Path filePath = root.resolve(f.getRelativePath());
             try {
+                Path filePath = RepositoryPaths.resolveContainedFile(root.toRealPath(), f.getRelativePath())
+                        .orElseThrow(() -> new IOException("file is missing or resolves outside the repository"));
                 String content = Files.readString(filePath);
                 if ("java".equalsIgnoreCase(f.getLanguage())) {
                     parseJava(f, content, symbols);

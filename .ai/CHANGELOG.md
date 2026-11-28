@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-11-28
+
+### Changed
+
+- Request validation is shared across `/api/repositories/index`,
+  `/api/source`, `/api/chunks`, `/api/search/*`, `/api/ask`, and
+  `/api/embeddings/push`. Rejected requests return 400 (malformed input) or 404
+  (repository/file not indexed) with `{"error", "field", "details"}`.
+- Repository paths must be absolute, at most 4,096 characters, and free of
+  control characters; they are normalized before lookup and storage. Lookups try
+  the exact stored spelling first, so existing repositories still resolve.
+- File paths must be relative and may not contain `..` segments. `limit` is
+  optional; explicit values outside 1..100 (search) or 1..10 (ask) are rejected
+  instead of being silently clamped. `/api/chunks` rejects `page < 0` and
+  `size` outside 1..100. `/api/source` rejects `startLine < 1`,
+  `endLine < startLine`, and a start past the end of the file; `endLine`
+  defaults to `startLine` and is clamped to the file length.
+- Search and chunk endpoints return 404 for a repository that is not indexed,
+  matching `/api/ask` and `/api/source`.
+
+### Fixed
+
+- Indexing a symlinked repository root found no files, while the source viewer
+  accepted the same root. Indexing now walks the root's real path.
+- Indexing followed file symlinks that pointed outside the repository, storing
+  and serving content the source viewer would refuse. Scanning, parsing, and the
+  source viewer now share one real-path containment rule (`RepositoryPaths`).
+- `POST /api/repositories/index` with a missing directory returned 500; it now
+  returns 400.
+
 ## 2026-10-10
 
 ### Added

@@ -54,6 +54,6 @@ class SourceFileControllerTest {
         mockMvc.perform(get("/api/source")
                         .param("repositoryPath", repository.toString())
                         .param("fileRelativePath", "../outside.java"))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isBadRequest());
     }
 }

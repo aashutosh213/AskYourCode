@@ -227,3 +227,27 @@ primary-key collisions in indexing tests.
 Each context allocates its own in-memory database. Tests stay self-contained
 without Docker, and production-like PostgreSQL behaviour remains untested here.
 
+## Decision
+
+Validate request paths and limits in one place and apply one real-path
+containment rule to indexing and source reads.
+
+## Reason
+
+Each controller had its own checks: limits were clamped silently, unknown
+repositories returned 404 on some endpoints and empty results on others, and the
+scanner and source viewer disagreed about symlinks (a symlinked root indexed
+nothing; a file symlink leaving the repository was indexed but not viewable).
+
+## Alternatives
+
+- Bean Validation annotations on every request type
+- Reject all symlinks outright
+- Store the real path as the repository identity
+
+## Tradeoff
+
+Symlinks that stay inside the repository are followed; ones that leave it are
+treated as absent. The repository keeps the spelling the user indexed (normalized)
+rather than its real path, so Qdrant collection names stay stable. Clients that
+relied on out-of-range limits being clamped now get a 400.

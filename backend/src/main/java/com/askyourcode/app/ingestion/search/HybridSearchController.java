@@ -1,6 +1,8 @@
 package com.askyourcode.app.ingestion.search;
 
 import com.askyourcode.app.ingestion.embedding.VectorSearchRequest;
+import com.askyourcode.app.ingestion.validation.IndexedRepositoryLookup;
+import com.askyourcode.app.ingestion.validation.ValidatedSearch;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -13,19 +15,16 @@ public class HybridSearchController {
 
     private final HybridSearchService hybridSearchService;
 
-    public HybridSearchController(HybridSearchService hybridSearchService) {
+    private final IndexedRepositoryLookup repositoryLookup;
+
+    public HybridSearchController(HybridSearchService hybridSearchService, IndexedRepositoryLookup repositoryLookup) {
         this.hybridSearchService = hybridSearchService;
+        this.repositoryLookup = repositoryLookup;
     }
 
     @PostMapping("/hybrid")
     public ResponseEntity<HybridSearchResult> searchHybrid(@RequestBody VectorSearchRequest request) {
-        if (request.getQuery() == null || request.getQuery().isBlank()
-                || request.getRepositoryPath() == null || request.getRepositoryPath().isBlank()) {
-            return ResponseEntity.badRequest().build();
-        }
-
-        int limit = request.getLimit() > 0 ? Math.min(request.getLimit(), 100) : 10;
-        return ResponseEntity.ok(hybridSearchService.search(
-                request.getQuery(), request.getRepositoryPath(), limit));
+        ValidatedSearch search = ValidatedSearch.of(request, repositoryLookup);
+        return ResponseEntity.ok(hybridSearchService.search(search.query(), search.repositoryPath(), search.limit()));
     }
 }
