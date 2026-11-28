@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-11-28 (Phase 12 completion)
+
+### Added
+
+- Normal re-indexing repairs an existing Qdrant collection whose exact point
+  count differs from the stored embeddings by rebuilding it from them; the job
+  message reports the rebuild. Test: `LiveQdrantRepairIntegrationTest`.
+- `/api/ask` vector-similarity floor (`ASK_MIN_VECTOR_SIMILARITY`, default 0.56,
+  0 disables). Off-topic questions with no keyword hit now return insufficient
+  evidence without calling Ollama. `/api/search/*` endpoints are unchanged.
+- JS/TS class, interface, and enum members record `parent_symbol`.
+
+### Changed
+
+- A Java file with a syntax error is skipped and listed in the completed job's
+  message instead of failing the job. Read and path-safety errors still fail it.
+
+### Verified
+
+- Live stack: incremental re-index of this repository, repair of 40 deleted
+  points, a broken-file repository, and on/off-topic questions (4 of 5
+  off-topic rejected; "how do I change a car tyre" still answered via the BM25
+  hit on "change"). `mvn test`: 73 passing, none skipped.
+
 ## 2026-11-28 (local stack verification)
 
 ### Fixed

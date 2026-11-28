@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class CodeParserParentTest {
 
@@ -100,7 +101,87 @@ class CodeParserParentTest {
                     .toList();
         }
 
-        assertThat(new CodeParserService(null).parseFiles(sourceRoot, files)).isNotEmpty();
+        var result = new CodeParserService(null).parse(sourceRoot, files);
+        assertThat(result.skippedFiles()).isEmpty();
+        assertThat(result.symbols()).isNotEmpty();
+    }
+
+    @Test
+    void typeScriptMembersRecordTheirEnclosingClasses(@TempDir Path tempDir) throws Exception {
+        RepositoryEntity repository = new RepositoryEntity(tempDir.toString(), "fixture");
+        FileEntity ts = new FileEntity("service.ts", "service.ts", "typescript", 0, repository);
+        Files.writeString(tempDir.resolve("service.ts"), String.join("\n",
+                "export class AuthService {",
+                "  validateToken(token: string): boolean {",
+                "    return token.length > 0;",
+                "  }",
+                "}",
+                "",
+                "export interface Store {",
+                "  save(item: string): void {",
+                "  }",
+                "}",
+                "",
+                "export function topLevel() {",
+                "  return 1;",
+                "}",
+                ""));
+
+        List<ParsedCodeSymbol> symbols = new CodeParserService(null).parseFiles(tempDir, List.of(ts));
+
+        assertThat(find(symbols, "AuthService", "class").parentSymbol()).isNull();
+        assertThat(find(symbols, "validateToken", "method").parentSymbol()).isEqualTo("AuthService");
+        assertThat(find(symbols, "save", "method").parentSymbol()).isEqualTo("Store");
+        // Declared after both blocks close, so no parent leaks into it.
+        assertThat(find(symbols, "topLevel", "function").parentSymbol()).isNull();
+    }
+
+    @Test
+    void javaScriptNestedClassesGetADottedParent(@TempDir Path tempDir) throws Exception {
+        RepositoryEntity repository = new RepositoryEntity(tempDir.toString(), "fixture");
+        FileEntity js = new FileEntity("outer.js", "outer.js", "javascript", 0, repository);
+        Files.writeString(tempDir.resolve("outer.js"), String.join("\n",
+                "class Outer {",
+                "  run() {",
+                "    class Inner {",
+                "      step() {",
+                "      }",
+                "    }",
+                "  }",
+                "}",
+                ""));
+
+        List<ParsedCodeSymbol> symbols = new CodeParserService(null).parseFiles(tempDir, List.of(js));
+
+        assertThat(find(symbols, "run", "method").parentSymbol()).isEqualTo("Outer");
+        assertThat(find(symbols, "Inner", "class").parentSymbol()).isEqualTo("Outer");
+        assertThat(find(symbols, "step", "method").parentSymbol()).isEqualTo("Outer.Inner");
+    }
+
+    @Test
+    void aJavaSyntaxErrorSkipsOnlyThatFile(@TempDir Path tempDir) throws Exception {
+        RepositoryEntity repository = new RepositoryEntity(tempDir.toString(), "fixture");
+        FileEntity broken = new FileEntity("Broken.java", "Broken.java", "java", 0, repository);
+        FileEntity valid = new FileEntity("Valid.java", "Valid.java", "java", 0, repository);
+        Files.writeString(tempDir.resolve("Broken.java"), "public class Broken { void x( { }\n");
+        Files.writeString(tempDir.resolve("Valid.java"), "public class Valid { void ok() { } }\n");
+
+        var result = new CodeParserService(null).parse(tempDir, List.of(broken, valid));
+
+        assertThat(result.skippedFiles()).singleElement().asString()
+                .startsWith("Broken.java: Java syntax error");
+        assertThat(result.symbols()).extracting(ParsedCodeSymbol::symbolName).contains("Valid", "ok");
+        assertThat(result.symbols()).noneMatch(symbol -> symbol.file() == broken);
+    }
+
+    @Test
+    void anUnreadableFileStillFailsParsing(@TempDir Path tempDir) {
+        RepositoryEntity repository = new RepositoryEntity(tempDir.toString(), "fixture");
+        FileEntity missing = new FileEntity("Missing.java", "Missing.java", "java", 0, repository);
+
+        assertThatThrownBy(() -> new CodeParserService(null).parse(tempDir, List.of(missing)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Missing.java");
     }
 
     private static ParsedCodeSymbol find(List<ParsedCodeSymbol> symbols, String name, String type) {

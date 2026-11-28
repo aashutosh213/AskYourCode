@@ -30,12 +30,19 @@
       distinguish environment failures from application failures.
       (2026-11-28, `.ai/evaluation/local-stack-verification-2026-11-28.md`;
       fixed incomplete Qdrant recovery.)
-- [ ] Add a relevance floor so `/api/ask` reports insufficient evidence for
-      off-topic questions: vector search always returns nearest neighbours, so
-      a nonsense query currently gets five unrelated chunks as "evidence".
-- [ ] Repair a Qdrant collection that exists but is missing points (compare
+- [x] Add a relevance floor so `/api/ask` reports insufficient evidence for
+      off-topic questions. (2026-11-28: `ask.min-vector-similarity`, default
+      0.56, calibrated on live `nomic-embed-text` scores.)
+- [x] Repair a Qdrant collection that exists but is missing points (compare
       point count with stored embeddings on re-index) instead of requiring
-      `force=true`.
+      `force=true`. (2026-11-28, `LiveQdrantRepairIntegrationTest`.)
+- [x] Skip a Java file with a syntax error instead of failing the whole index;
+      report it in the job message. (2026-11-28.)
+- [x] Record `parent_symbol` for JS/TS class, interface, and enum members.
+      (2026-11-28.)
+- [ ] Keyword-only ask evidence: an off-topic question that shares one common
+      word with the code still gets BM25 hits. Consider requiring a minimum
+      query-term overlap for keyword-only candidates.
 - [ ] Add an optional local cross-encoder reranker behind the existing
       reranking interface only after recording the deterministic baseline.
       Compare ranking quality and latency on the labelled dataset; retain the

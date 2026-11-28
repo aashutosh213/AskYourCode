@@ -12,5 +12,7 @@ public interface EmbeddingRepository extends JpaRepository<EmbeddingEntity, Long
 
     List<EmbeddingEntity> findByChunk_File_Repository_Path(String repositoryPath);
 
+    long countByChunk_File_Repository_Path(String repositoryPath);
+
     List<EmbeddingEntity> findByChunk_FileIn(Collection<com.askyourcode.app.ingestion.model.FileEntity> files);
 }
