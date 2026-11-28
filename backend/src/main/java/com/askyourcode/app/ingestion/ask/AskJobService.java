@@ -6,6 +6,7 @@ import com.askyourcode.app.ingestion.search.RerankingService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 
@@ -22,16 +23,20 @@ public class AskJobService {
     private final RerankingService rerankingService;
     private final LocalLlmService localLlmService;
     private final TaskExecutor askTaskExecutor;
+    private final Float minVectorSimilarity;
     private final Map<String, AskJob> jobs = new ConcurrentHashMap<>();
 
     public AskJobService(HybridSearchService hybridSearchService,
                          RerankingService rerankingService,
                          LocalLlmService localLlmService,
-                         @Qualifier("askTaskExecutor") TaskExecutor askTaskExecutor) {
+                         @Qualifier("askTaskExecutor") TaskExecutor askTaskExecutor,
+                         @Value("${ask.min-vector-similarity:0.56}") double minVectorSimilarity) {
         this.hybridSearchService = hybridSearchService;
         this.rerankingService = rerankingService;
         this.localLlmService = localLlmService;
         this.askTaskExecutor = askTaskExecutor;
+        // A non-positive value turns the floor off.
+        this.minVectorSimilarity = minVectorSimilarity > 0 ? (float) minVectorSimilarity : null;
     }
 
     public AskJob submit(AskRequest request, int limit) {
@@ -51,7 +56,8 @@ public class AskJobService {
         jobs.put(jobId, new AskJob(jobId, "RUNNING", "Retrieving code and asking the local model.",
                 null, startedAt, null));
         try {
-            var hybrid = hybridSearchService.search(request.query(), request.repositoryPath(), limit * 2);
+            var hybrid = hybridSearchService.search(request.query(), request.repositoryPath(), limit * 2,
+                    minVectorSimilarity);
             var reranked = rerankingService.rerank(request.query(), hybrid, limit);
             HybridSearchResult retrieval = new HybridSearchResult(
                     reranked.getResults().stream().map(hit -> new HybridSearchResult.SearchHit(
@@ -60,7 +66,7 @@ public class AskJobService {
                             hit.keywordMatch(), hit.vectorMatch())).toList(), request.query());
             AskResponse result = localLlmService.answer(request.query(), retrieval);
             String message = result.insufficientEvidence()
-                    ? "Insufficient evidence: no usable code chunks fit the answer context."
+                    ? "Insufficient evidence: no sufficiently relevant code chunks were found for this question."
                     : "Answer ready.";
             jobs.put(jobId, new AskJob(jobId, "COMPLETED", message, result,
                     startedAt, Instant.now()));

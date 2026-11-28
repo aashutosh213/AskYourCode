@@ -108,6 +108,19 @@ public class QdrantEmbeddingClient {
         }
     }
 
+    /** Exact number of points in an existing collection. */
+    public long countPoints(String collectionName) {
+        try {
+            // An empty filter matches every point; exact=true avoids Qdrant's estimate.
+            return qdrantClient.countAsync(collectionName, Points.Filter.getDefaultInstance(), true).get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while counting Qdrant points in '" + collectionName + "'.", e);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Unable to count Qdrant points in '" + collectionName + "'.", e);
+        }
+    }
+
     /** Remove obsolete points for reconciled chunks while preserving other files' vectors. */
     public void deleteChunkPoints(String collectionName, List<Long> chunkIds) {
         if (chunkIds.isEmpty() || !collectionExists(collectionName)) return;

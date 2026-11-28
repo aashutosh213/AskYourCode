@@ -40,9 +40,21 @@ public class CodeParserService {
         return parseFiles(root, fileRepo.findByRepository(repository));
     }
 
+    /** Parses the files and returns their symbols; files with syntax errors are skipped. */
     public List<ParsedCodeSymbol> parseFiles(Path root, List<FileEntity> files) {
+        return parse(root, files).symbols();
+    }
+
+    /**
+     * Parses the files. A file whose source has a syntax error is skipped and reported in
+     * {@link ParseResult#skippedFiles()}, so one broken file does not fail a whole index.
+     * Read and path-safety failures still fail: skipping them could hide a transient
+     * problem, and the file's hash would then stop it from being retried.
+     */
+    public ParseResult parse(Path root, List<FileEntity> files) {
         List<ParsedCodeSymbol> symbols = new java.util.ArrayList<>();
         List<String> failures = new java.util.ArrayList<>();
+        List<String> skipped = new java.util.ArrayList<>();
         for (FileEntity f : files) {
             if (!SUPPORTED_LANGUAGES.contains(f.getLanguage().toLowerCase())) continue;
             try {
@@ -57,6 +69,8 @@ public class CodeParserService {
                     parseBraceLanguage(f, content, symbols);
                 }
 
+            } catch (SourceSyntaxException ex) {
+                skipped.add(f.getRelativePath() + ": " + safeMessage(ex));
             } catch (IOException | RuntimeException ex) {
                 failures.add(f.getRelativePath() + ": " + safeMessage(ex));
             }
@@ -66,7 +80,18 @@ public class CodeParserService {
             String suffix = failures.size() > 10 ? "; and " + (failures.size() - 10) + " more" : "";
             throw new IllegalStateException("Failed to parse " + failures.size() + " source file(s): " + details + suffix);
         }
-        return List.copyOf(symbols);
+        return new ParseResult(List.copyOf(symbols), List.copyOf(skipped));
+    }
+
+    /** Parsed symbols plus "path: reason" entries for files skipped because of syntax errors. */
+    public record ParseResult(List<ParsedCodeSymbol> symbols, List<String> skippedFiles) {
+    }
+
+    /** The file's own source is malformed; other files can still be indexed. */
+    static final class SourceSyntaxException extends RuntimeException {
+        SourceSyntaxException(String message) {
+            super(message);
+        }
     }
 
     private String safeMessage(Exception ex) {
@@ -102,7 +127,7 @@ public class CodeParserService {
         if (!parsed.isSuccessful() || parsed.getResult().isEmpty()) {
             String problems = parsed.getProblems().stream()
                     .limit(3).map(problem -> problem.getMessage()).collect(java.util.stream.Collectors.joining("; "));
-            throw new IllegalStateException("Java syntax error: " + problems);
+            throw new SourceSyntaxException("Java syntax error: " + problems);
         }
         CompilationUnit cu = parsed.getResult().get();
         cu.findAll(ClassOrInterfaceDeclaration.class).forEach(t -> handleType(file, content, t, symbols));
@@ -167,21 +192,35 @@ public class CodeParserService {
      */
     private void parseBraceLanguage(FileEntity file, String content, List<ParsedCodeSymbol> symbols) {
         String[] lines = lines(content);
+        // Open class/interface/enum blocks, innermost last, so members get a parent_symbol
+        // the same way Java and Python members do.
+        Deque<OpenType> openTypes = new ArrayDeque<>();
         for (int index = 0; index < lines.length; index++) {
+            while (!openTypes.isEmpty() && openTypes.peekLast().endIndex() < index) openTypes.removeLast();
+            String parent = openTypes.isEmpty() ? null
+                    : openTypes.stream().map(OpenType::name).collect(java.util.stream.Collectors.joining("."));
             String line = lines[index];
             Matcher declaration = BRACE_DECLARATION.matcher(line);
             if (declaration.matches()) {
                 String type = declaration.group(1);
                 String symbol = firstNonBlank(declaration.group(2), declaration.group(3), declaration.group(4));
-                saveDeclaration(file, lines, index, symbol, type == null ? "function" : type, symbols);
+                int end = saveDeclaration(file, lines, index, symbol, type == null ? "function" : type, parent,
+                        symbols);
+                if (type != null && TYPE_SCOPES.contains(type) && end > index) openTypes.addLast(new OpenType(symbol, end));
                 continue;
             }
 
             Matcher method = BRACE_METHOD.matcher(line);
             if (method.matches() && !NON_METHOD_KEYWORDS.contains(method.group(1))) {
-                saveDeclaration(file, lines, index, method.group(1), "method", symbols);
+                saveDeclaration(file, lines, index, method.group(1), "method", parent, symbols);
             }
         }
+    }
+
+    /** JS/TS declarations whose members are reported with them as parent; type aliases are not scopes. */
+    private static final Set<String> TYPE_SCOPES = Set.of("class", "interface", "enum");
+
+    private record OpenType(String name, int endIndex) {
     }
 
     private void parsePython(FileEntity file, String content, List<ParsedCodeSymbol> symbols) {
@@ -219,12 +258,14 @@ public class CodeParserService {
         return names.isEmpty() ? null : String.join(".", names);
     }
 
-    private void saveDeclaration(FileEntity file, String[] lines, int startIndex, String symbol, String type,
-                                 List<ParsedCodeSymbol> symbols) {
+    /** Adds the declaration starting at {@code startIndex} and returns the index of its last line. */
+    private int saveDeclaration(FileEntity file, String[] lines, int startIndex, String symbol, String type,
+                                String parent, List<ParsedCodeSymbol> symbols) {
         int endIndex = isExpressionBodiedArrow(lines[startIndex])
                 ? expressionBodyEnd(lines, startIndex)
                 : findBraceEnd(lines, startIndex);
-        addSymbol(file, symbol, type, null, startIndex + 1, endIndex + 1, lines, symbols);
+        addSymbol(file, symbol, type, parent, startIndex + 1, endIndex + 1, lines, symbols);
+        return endIndex;
     }
 
     /** {@code const f = () => <div/>} has no block; its body is the more-indented lines below it. */

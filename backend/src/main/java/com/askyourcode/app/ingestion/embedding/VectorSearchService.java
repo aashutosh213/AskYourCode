@@ -43,6 +43,15 @@ public class VectorSearchService {
      * Search for code chunks similar to the query text.
      */
     public VectorSearchResult search(String query, String repositoryPath, int limit) {
+        return search(query, repositoryPath, limit, null);
+    }
+
+    /**
+     * Search for code chunks similar to the query text, keeping only hits whose cosine
+     * similarity is at least {@code minScore} (no floor when null). Nearest neighbours
+     * always exist, so without a floor an off-topic query still returns "matches".
+     */
+    public VectorSearchResult search(String query, String repositoryPath, int limit, Float minScore) {
         if (qdrantClient == null) {
             logger.warn("Qdrant client not available (qdrant.enabled=false)");
             return new VectorSearchResult(Collections.emptyList(), query, 0,
@@ -80,7 +89,7 @@ public class VectorSearchService {
                 floatQueryVector.add((float) value);
             }
 
-            var searchRequest = Points.SearchPoints.newBuilder()
+            var searchRequestBuilder = Points.SearchPoints.newBuilder()
                 .setCollectionName(collectionName)
                 .addAllVector(floatQueryVector)
                 // Generated artifacts may already exist in older collections;
@@ -89,8 +98,9 @@ public class VectorSearchService {
                 .setWithPayload(WithPayloadSelectorFactory.enable(true))
                 // Reranking only needs the payload; returning every stored vector
                 // makes the Qdrant response unnecessarily large.
-                .setWithVectors(WithVectorsSelectorFactory.enable(false))
-                .build();
+                .setWithVectors(WithVectorsSelectorFactory.enable(false));
+            if (minScore != null) searchRequestBuilder.setScoreThreshold(minScore);
+            var searchRequest = searchRequestBuilder.build();
 
             var searchPoints = qdrantClient.searchAsync(searchRequest)
                     .get(QDRANT_SEARCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);

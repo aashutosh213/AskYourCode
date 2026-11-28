@@ -153,7 +153,12 @@ public class RepositoryIndexingService {
             updateDiscovery(jobId, scannedFiles.stream().map(ScannedFile::metadata).toList(), reconciliation);
 
             updateJob(jobId, "RUNNING", "PARSING", "Parsing source files.", false);
-            List<ParsedCodeSymbol> parsedSymbols = codeParserService.parseFiles(root, filesToParse);
+            CodeParserService.ParseResult parseResult = codeParserService.parse(root, filesToParse);
+            List<ParsedCodeSymbol> parsedSymbols = parseResult.symbols();
+            if (!parseResult.skippedFiles().isEmpty()) {
+                logger.warn("Indexing job {} skipped {} file(s) with syntax errors: {}", jobId,
+                        parseResult.skippedFiles().size(), parseResult.skippedFiles());
+            }
             updateJob(jobId, "RUNNING", "CHUNKING",
                     "Persisting " + parsedSymbols.size() + " semantic code chunks.", false);
             codeChunkingService.persistChunks(parsedSymbols);
@@ -161,6 +166,7 @@ public class RepositoryIndexingService {
             List<FileEntity> refreshedFiles = embeddingService.embedRepository(repoEntity);
 
             updateJob(jobId, "RUNNING", "STORING", "Storing vectors.", false);
+            String vectorRepair = null;
             if (qdrantClient != null) {
                 String collection = QdrantCollectionNames.forRepositoryPath(repoEntity.getPath());
                 // Unchanged files can still get new vectors when the embedding format
@@ -172,8 +178,9 @@ public class RepositoryIndexingService {
                     // vector, including files changed in this run. Pushing only the
                     // changed files here would leave the new collection incomplete.
                     qdrantClient.pushAllEmbeddings(collection, repoEntity.getPath());
-                } else if (!filesToPush.isEmpty()) {
-                    qdrantClient.pushEmbeddingsForFiles(collection, filesToPush);
+                } else {
+                    if (!filesToPush.isEmpty()) qdrantClient.pushEmbeddingsForFiles(collection, filesToPush);
+                    vectorRepair = reconcileCollectionSize(collection, repoEntity.getPath());
                 }
             }
 
@@ -183,12 +190,46 @@ public class RepositoryIndexingService {
                     repoEntity.getPath(), hashesByPath, reconciliation.contentChanged(),
                     GitRevisionReader.readHead(root));
             updateJob(jobId, "COMPLETED", "COMPLETED",
-                    "Repository indexing completed at index version " + indexVersion + ".", true);
+                    completionMessage(indexVersion, vectorRepair, parseResult.skippedFiles()), true);
         } catch (Exception ex) {
             if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
             logger.error("Repository indexing failed for job {}", jobId, ex);
             markJobFailed(jobId, ex);
         }
+    }
+
+    /**
+     * A collection that exists can still be out of step with PostgreSQL: points deleted
+     * by hand, a partial earlier push, or points left by a removed chunk. Only changed
+     * files are pushed on a normal re-index, so compare the exact point count with the
+     * stored embeddings and rebuild from them on a mismatch. Returns a note for the job
+     * message, or null when the counts already match.
+     */
+    private String reconcileCollectionSize(String collection, String repositoryPath) {
+        long expected = embeddingRepo.countByChunk_File_Repository_Path(repositoryPath);
+        long actual = qdrantClient.countPoints(collection);
+        if (actual == expected) return null;
+        logger.warn("Qdrant collection '{}' has {} point(s) but {} embedding(s) are stored; rebuilding it",
+                collection, actual, expected);
+        qdrantClient.deleteCollection(collection);
+        qdrantClient.pushAllEmbeddings(collection, repositoryPath);
+        return "Rebuilt the vector collection: it had " + actual + " point(s) for " + expected
+                + " stored embedding(s).";
+    }
+
+    /**
+     * Skipped files keep their committed hash, so they are parsed again once their
+     * content changes; the message says so because they have no chunks until then.
+     */
+    static String completionMessage(long indexVersion, String vectorRepair, List<String> skippedFiles) {
+        String message = "Repository indexing completed at index version " + indexVersion + ".";
+        if (vectorRepair != null) message += " " + vectorRepair;
+        if (skippedFiles.isEmpty()) return message;
+        String details = skippedFiles.stream().limit(10).collect(java.util.stream.Collectors.joining("; "));
+        String more = skippedFiles.size() > 10 ? "; and " + (skippedFiles.size() - 10) + " more" : "";
+        message += " Skipped " + skippedFiles.size() + " file(s) with syntax errors; they are re-parsed when"
+                + " they change: " + details + more;
+        return message.length() > 1900 ? message.substring(0, 1897) + "..." : message;
     }
 
     private void dispatchIndexJob(String jobId, Path root,

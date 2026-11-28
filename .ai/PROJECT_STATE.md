@@ -2,11 +2,11 @@
 
 ## Current Phase
 
-Phase 12 incremental indexing + polish. Phases 0–11 are complete; the full
-local stack (PostgreSQL, Qdrant, Ollama, frontend build) was verified end to end
-on 2026-11-28. Incremental indexing (file hashes, index versions, per-file
-Qdrant reconciliation, collection recovery) is implemented; remaining polish is
-in `.ai/TODO.md` (Next).
+All phases (0–12) are complete as of 2026-11-28. Phase 12 closed with
+incremental-indexing repair (point-count reconciliation of existing Qdrant
+collections), per-file tolerance of Java syntax errors, JS/TS `parent_symbol`,
+and a relevance floor for `/api/ask`, all live-verified. Remaining work is the
+labelled benchmark run and optional improvements in `.ai/TODO.md`.
 
 ## Overall Progress
 
@@ -22,7 +22,7 @@ in `.ai/TODO.md` (Next).
 - Phase 9: COMPLETED
 - Phase 10: COMPLETED
 - Phase 11: COMPLETED
-- Phase 12: IN PROGRESS (incremental indexing implemented; polish pending)
+- Phase 12: COMPLETED (live-verified 2026-11-28)
 
 ## What Works
 
@@ -48,9 +48,17 @@ in `.ai/TODO.md` (Next).
 - Offline retrieval metrics for Recall@K, Precision@K, MRR, and average
   per-query latency.
 - Backend unit/integration coverage that does not require unavailable external
-  local services. Last full `mvn test` run (2026-11-28, live services up): 66
-  tests, 0 failures, 0 skipped. The three live-Qdrant classes skip when Qdrant
-  (and, for recovery, Ollama with `nomic-embed-text`) is not reachable.
+  local services. Last full `mvn test` run (2026-11-28, live services up): 73
+  tests, 0 failures, 0 skipped. The four live-Qdrant classes skip when Qdrant
+  (and, for recovery/repair, Ollama with `nomic-embed-text`) is not reachable.
+- Normal re-indexing compares the Qdrant collection's exact point count with the
+  stored embeddings and rebuilds the collection from them on a mismatch.
+- A Java file with a syntax error is skipped and listed in the completed job's
+  message; it is re-parsed once its content changes.
+- JS/TS class, interface, and enum members record `parent_symbol`.
+- `/api/ask` keeps vector hits only at or above `ASK_MIN_VECTOR_SIMILARITY`
+  (default 0.56) cosine similarity; off-topic questions with no keyword hit get
+  the insufficient-evidence result without calling Ollama.
 
 ## Partially Implemented
 
@@ -74,15 +82,24 @@ in `.ai/TODO.md` (Next).
 - No known core backend compilation or unit-test defect. The previous
   indexing/search test failures came from tests asserting on queued work before
   the background job finished; they now wait for job completion.
-- `/api/ask` does not report insufficient evidence for off-topic questions:
-  vector search always returns nearest neighbours and there is no relevance
-  floor, so unrelated chunks are passed to the model as evidence.
 
 ## Current Task
 
 None in progress. See `.ai/TODO.md` (Next) for the remaining backlog.
 
 ## Last Completed Task
+
+- Phase 12 completion (2026-11-28): Qdrant point-count repair
+  (`RepositoryIndexingService.reconcileCollectionSize`,
+  `QdrantEmbeddingClient.countPoints`, `LiveQdrantRepairIntegrationTest`);
+  Java syntax errors skip only the file (`CodeParserService.parse` /
+  `ParseResult`); JS/TS `parent_symbol`; `/api/ask` vector-similarity floor
+  (`ask.min-vector-similarity`, calibrated on live scores). `mvn test`: 73
+  passing, none skipped. Live run: incremental re-index 34.5 s; 40 deleted
+  points restored by a normal re-index (511 → 551); broken-file repo completed
+  with 1 file skipped; 4 of 5 off-topic questions returned insufficient evidence.
+
+## Earlier Completed Task
 
 - Local stack verification (2026-11-28): ran PostgreSQL 16, Qdrant 1.10.1, and
   Ollama with Podman; Flyway V1–V7, full and incremental indexing, all search
@@ -204,6 +221,8 @@ record Recall@K, Precision@K, MRR, and latency in `.ai/evaluation`.
 - Retrieval: BM25 and vector search independently -> RRF hybrid fusion ->
   deterministic reranking.
 - Generation: retrieved context -> local Ollama -> answer plus citations.
+  Ask retrieval drops vector hits below `ASK_MIN_VECTOR_SIMILARITY` (default
+  0.56; 0 disables it); keyword hits are always kept.
   Ask context is de-duplicated and bounded by `ASK_CONTEXT_MAX_CHARACTERS`
   (default 12,000); the cap counts characters, not tokenizer-specific tokens.
   If no usable chunk fits, `/api/ask` returns an insufficient-evidence result
@@ -234,9 +253,15 @@ record Recall@K, Precision@K, MRR, and latency in `.ai/evaluation`.
   labelled benchmark.
 - The Qdrant push for files whose embeddings were regenerated without a file
   change has no automated test; it needs live Qdrant and Ollama to verify.
-- JavaScript/TypeScript chunks have no `parent_symbol` yet.
-- A single Java file with a syntax error still fails the whole indexing job (the
-  existing behaviour). Skipping just that file with a warning is a possible follow-up.
+- JS/TS `parent_symbol` is only filled when a file is re-parsed: unchanged files
+  indexed before 2026-11-28 keep a null parent until they change or the
+  repository is re-indexed with `force=true`.
+- The ask relevance floor only filters vector hits. An off-topic question that
+  shares a common word with the code ("how do I change a car tyre" → "change")
+  still gets BM25 evidence and an answer. The 0.56 threshold was calibrated on
+  12 queries for `nomic-embed-text`; re-calibrate if the embedding model changes.
+- Point-count repair detects missing or extra points, not a collection whose
+  count matches but whose contents differ (e.g. one lost point plus one orphan).
 - Search quality has not yet been measured on the new 15-query labelled
   repository benchmark. The runner does not yet measure citation correctness,
   and live Qdrant/Ollama comparisons remain environment-dependent.
@@ -249,8 +274,6 @@ record Recall@K, Precision@K, MRR, and latency in `.ai/evaluation`.
   whitespace tokens, so query casing and camelCase boundaries could miss
   relevant chunks. Search normalization now lowercases and splits identifier
   boundaries for BM25 and deterministic reranking.
-- A Qdrant collection that exists but is missing points is not repaired by a
-  normal re-index; use `force=true`.
 - With rootless Podman, `localhost:6333` over IPv6 resets; use `127.0.0.1` with
   curl. Java resolves `localhost` to IPv4 and is unaffected.
 - Live Qdrant test classes leave their temporary collections in Qdrant.
@@ -313,33 +336,14 @@ record Recall@K, Precision@K, MRR, and latency in `.ai/evaluation`.
 
 ## Files Changed in the Most Recent Task
 
-- `backend/src/main/resources/db/migration/V7__add_chunk_parent_symbol.sql` (new)
 - `backend/src/main/java/com/askyourcode/app/ingestion/CodeParserService.java`
-- `backend/src/main/java/com/askyourcode/app/ingestion/ParsedCodeSymbol.java`
-- `backend/src/main/java/com/askyourcode/app/ingestion/CodeChunkingService.java`
-- `backend/src/main/java/com/askyourcode/app/ingestion/model/CodeChunkEntity.java`
 - `backend/src/main/java/com/askyourcode/app/ingestion/RepositoryIndexingService.java`
-- `backend/src/main/java/com/askyourcode/app/ingestion/embedding/EmbeddingText.java` (new)
-- `backend/src/main/java/com/askyourcode/app/ingestion/embedding/EmbeddingService.java`
-- `backend/src/main/java/com/askyourcode/app/ingestion/embedding/LocalEmbeddingService.java`
-- `backend/src/main/java/com/askyourcode/app/ingestion/search/CodeSearchText.java`
-- `backend/src/main/java/com/askyourcode/app/ingestion/search/KeywordSearchService.java`
-- `backend/src/main/java/com/askyourcode/app/ingestion/search/RerankingService.java`
-- `backend/src/test/resources/application.properties`
-- New and updated tests: `CodeParserParentTest`, `EmbeddingTextTest`,
-  `CodeSearchTextTest`, `RerankingServiceTest`, `CodeChunkByFileTest`,
-  `CodeChunkControllerTest`
-- `.ai/ARCHITECTURE.md`, `.ai/DECISIONS.md`, `.ai/CHANGELOG.md`, `.ai/TODO.md`
-
-- `backend/src/test/java/com/askyourcode/app/IndexingTestSupport.java` (new)
-- `backend/src/test/java/com/askyourcode/app/RepositoryIngestionControllerTest.java`
-- `backend/src/test/java/com/askyourcode/app/HybridSearchIntegrationTest.java`
-- `backend/src/test/java/com/askyourcode/app/EmbeddingIntegrationTest.java`
-- `backend/src/test/java/com/askyourcode/app/VectorSearchIntegrationTest.java`
-- `backend/src/test/java/com/askyourcode/app/CodeChunkControllerTest.java`
-- `backend/src/test/java/com/askyourcode/app/CodeChunkByFileTest.java`
-- `backend/src/test/java/com/askyourcode/app/LiveQdrantIntegrationTest.java`
-- `backend/src/test/java/com/askyourcode/app/LiveRetrievalBenchmarkIntegrationTest.java`
-- `.ai/TODO.md`
-- `.ai/PROJECT_STATE.md`
-- `.ai/CHANGELOG.md`
+- `backend/src/main/java/com/askyourcode/app/ingestion/embedding/QdrantEmbeddingClient.java`
+- `backend/src/main/java/com/askyourcode/app/ingestion/embedding/VectorSearchService.java`
+- `backend/src/main/java/com/askyourcode/app/ingestion/repo/EmbeddingRepository.java`
+- `backend/src/main/java/com/askyourcode/app/ingestion/search/HybridSearchService.java`
+- `backend/src/main/java/com/askyourcode/app/ingestion/ask/AskJobService.java`
+- `backend/src/main/resources/application.properties`
+- Tests: `CodeParserParentTest`, `HybridSearchServiceTest`,
+  `RepositoryIngestionControllerTest`, `LiveQdrantRepairIntegrationTest` (new)
+- `.ai/PROJECT_STATE.md`, `.ai/TODO.md`, `.ai/CHANGELOG.md`

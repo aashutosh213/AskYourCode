@@ -29,9 +29,20 @@ public class HybridSearchService {
      * Reciprocal Rank Fusion: score = sum(1 / (k + rank)).
      */
     public HybridSearchResult search(String query, String repositoryPath, int limit) {
+        return search(query, repositoryPath, limit, null);
+    }
+
+    /**
+     * Same as {@link #search(String, String, int)}, but vector candidates must reach
+     * {@code minVectorScore} cosine similarity (no floor when null). Keyword candidates
+     * are unaffected: a BM25 hit already means a query term occurs in the chunk.
+     */
+    public HybridSearchResult search(String query, String repositoryPath, int limit, Float minVectorScore) {
         int candidateLimit = Math.min(Math.max(limit * 2, 10), 100);
         KeywordSearchResult keyword = keywordSearchService.search(query, repositoryPath, candidateLimit);
-        VectorSearchResult vector = vectorSearchService.search(query, repositoryPath, candidateLimit);
+        VectorSearchResult vector = minVectorScore == null
+                ? vectorSearchService.search(query, repositoryPath, candidateLimit)
+                : vectorSearchService.search(query, repositoryPath, candidateLimit, minVectorScore);
 
         Map<Long, Candidate> candidates = new HashMap<>();
         for (int i = 0; i < keyword.getResults().size(); i++) {
