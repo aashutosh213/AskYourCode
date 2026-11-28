@@ -37,13 +37,14 @@ AskYourCode indexes a codebase, retrieves relevant symbols with exact and semant
 - Generates grounded answers through a local Ollama chat model.
 - Returns numbered citations with source paths, symbols, and line ranges.
 - Opens cited source files in the frontend with highlighted line ranges.
+- Shows live indexing progress in the frontend: pipeline stage, discovered
+  files, elapsed time, and failure details.
 - Provides Recall@K, Precision@K, MRR, and average-latency retrieval
   evaluation.
 
 The backend APIs and Next.js repository, search, ask, and source-viewer
 workflows are implemented. Focused automated coverage for ask evidence
-handling and frontend indexing progress remain planned; see the project
-backlog below.
+handling remains planned; see the project backlog below.
 
 Set `OLLAMA_EMBEDDING_FALLBACK_ENABLED=true` only when deterministic placeholder
 vectors are useful for tests or local development. Search responses report
@@ -135,6 +136,22 @@ npm run dev
 
 The frontend runs on `http://localhost:3000`.
 
+### Indexing progress
+
+After you submit a repository path, the frontend polls
+`GET /api/repositories/index/{jobId}` and shows the current pipeline stage
+(queued, scan, parse, chunk, embed, store, done), the number of discovered
+files, elapsed time, and the backend status message. Search and ask stay
+usable while indexing runs.
+
+![Indexing in progress](docs/images/indexing-progress-running.png)
+
+If indexing fails, the panel marks the stage where it stopped and shows the
+backend error, for example when Ollama is not reachable. Temporary polling
+errors are retried and reported separately from job failures.
+
+![Indexing failed](docs/images/indexing-progress-failed.png)
+
 ## API examples
 
 ```bash
@@ -221,8 +238,7 @@ The live Qdrant integration test requires a reachable local Qdrant service. A re
 
 - Measure citation correctness in the labelled retrieval benchmark and verify
   PostgreSQL, Qdrant, and Ollama together.
-- Compare an optional local cross-encoder with the deterministic reranker, and
-  expose indexing job progress in the frontend.
+- Compare an optional local cross-encoder with the deterministic reranker.
 
 ## Project documentation
 
